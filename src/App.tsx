@@ -1,12 +1,12 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
-import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
 import "./App.css";
-import WorkspacePanel from "./WorkspacePanel";
 import { apiFetch, supabase } from "./cloud";
+
+const CodePanel = lazy(() => import("./CodePanel"));
+const WorkspacePanel = lazy(() => import("./WorkspacePanel"));
 
 type Role = "user" | "assistant";
 type ChatMessage = { id: string; role: Role; content: string; createdAt: number };
@@ -50,23 +50,19 @@ function isConversation(x: unknown): x is Conversation {
     "title" in x && typeof x.title === "string" && "projectId" in x && typeof x.projectId === "string" &&
     "messages" in x && Array.isArray(x.messages) && x.messages.every(isMessage);
 }
-function CodePanel({ code, language }: { code: string; language: string }) {
-  const [copied, setCopied] = useState(false);
-  async function copy() { try { await navigator.clipboard.writeText(code); setCopied(true); window.setTimeout(() => setCopied(false), 1500); } catch { setCopied(false); } }
-  const extension: Record<string, string> = { javascript: "js", typescript: "ts", python: "py", java: "java", jsx: "jsx", tsx: "tsx", bash: "sh", shell: "sh", sql: "sql", css: "css", html: "html", json: "json", csv: "csv", markdown: "md", cpp: "cpp", c: "c", dart: "dart" };
-  function saveCode() { downloadText(`MasCodeX-code.${extension[language.toLowerCase()] || language.toLowerCase().replace(/[^a-z0-9]/g, "") || "txt"}`, code); }
-  return <div className="code-container"><div className="code-header"><span>{language || "Code"}</span><div><button type="button" onClick={copy}>{copied ? "Copied ✓" : "Copy code"}</button><button type="button" onClick={saveCode}>Save file ↓</button></div></div><SyntaxHighlighter language={language || "text"} style={oneDark} customStyle={{ margin: 0, padding: 16, borderRadius: "0 0 10px 10px" }} wrapLongLines>{code}</SyntaxHighlighter></div>;
-}
 function MarkdownText({ content }: { content: string }) {
   return <div className="markdown-content"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{
     pre({ children }) { return <>{children}</>; },
-    code({ className, children, ...props }) { const match = /language-([\w+-]+)/.exec(className || ""); const value = String(children).replace(/\n$/, ""); return match || value.includes("\n") ? <CodePanel code={value} language={match?.[1] || "text"} /> : <code {...props}>{children}</code>; },
+    code({ className, children, ...props }) { const match = /language-([\w+-]+)/.exec(className || ""); const value = String(children).replace(/\n$/, ""); return match || value.includes("\n") ? <Suspense fallback={<pre className="code-loading"><code>{value}</code></pre>}><CodePanel code={value} language={match?.[1] || "text"} /></Suspense> : <code {...props}>{children}</code>; },
     a({ href, children, ...props }) { return <a href={href} target="_blank" rel="noopener noreferrer" {...props}>{children}</a>; },
   }}>{content}</ReactMarkdown></div>;
 }
 // Preserve syntax-highlighted chat messages while the user types.
 // React skips Markdown parsing/highlighting when message content is unchanged.
 const MemoMarkdownText = memo(MarkdownText);
+const ChatThread = memo(function ChatThread({ messages, pending }: { messages: ChatMessage[]; pending: boolean }) {
+  return <div className="thread">{messages.map((m) => <article key={m.id} className={`message ${m.role}`}><div className="message-label"><span className="avatar">{m.role === "user" ? "Y" : "M"}</span>{m.role === "user" ? "You" : "MasCodeX"}</div><MemoMarkdownText content={m.content}/></article>)}{pending && <article className="message assistant"><div className="message-label"><span className="avatar">M</span>MasCodeX</div><p className="thinking">Thinking and preparing your answer…</p></article>}</div>;
+});
 
 function compose(question: string, files: Attachment[]) {
   if (!files.length) return question;
@@ -83,7 +79,9 @@ export default function App({cloudState,ownerId,onSignOut}:{cloudState:unknown;o
     return { conversations: [chat], projects: [general], activeId: chat.id, profile: "" };
   }
   const [workspace, setWorkspace] = useState<Workspace>(initialWorkspace);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => {
+    try { const state = cloudState as Workspace | null; const id = state?.activeId; return id ? localStorage.getItem(`mascodex-draft:${ownerId}:${id}`) || "" : ""; } catch { return ""; }
+  });
   const [mode, setMode] = useState("General AI");
   const [language, setLanguage] = useState("Auto");
   const [files, setFiles] = useState<Attachment[]>([]);
@@ -95,6 +93,14 @@ export default function App({cloudState,ownerId,onSignOut}:{cloudState:unknown;o
   const [view, setView] = useState<"chat" | "workspace">("chat");
   const [workspaceDirty, setWorkspaceDirty] = useState(false);
   const [search, setSearch] = useState("");
+  const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
+  const [mobileNav, setMobileNav] = useState(false);
+  useEffect(() => {
+    const chatId = workspace.activeId;
+    if (!chatId) return;
+    const key = `mascodex-draft:${ownerId}:${chatId}`;
+    try { if (draft) localStorage.setItem(key, draft); else localStorage.removeItem(key); } catch { /* Browsers can block storage. */ }
+  }, [draft, ownerId, workspace.activeId]);
   const fileRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const active = workspace.conversations.find((c) => c.id === workspace.activeId);
@@ -105,15 +111,19 @@ export default function App({cloudState,ownerId,onSignOut}:{cloudState:unknown;o
   useEffect(() => {
     try { localStorage.setItem(KEY, JSON.stringify(workspace)); } catch { setNotice("Browser storage is full. Export a backup."); }
     // Debounced cloud sync. Never publish or store API keys in this state.
+    setSaveState("saving");
     const save = window.setTimeout(async () => {
-      const { error } = await supabase.from("user_workspaces").upsert({user_id:ownerId,state:workspace,updated_at:new Date().toISOString()},{onConflict:"user_id"});
-      if (error) setNotice(`Cloud save failed: ${error.message}. Export a backup.`);
+      try {
+        const { error } = await supabase.from("user_workspaces").upsert({user_id:ownerId,state:workspace,updated_at:new Date().toISOString()},{onConflict:"user_id"});
+        if (error) { setSaveState("error"); setNotice(`Cloud save failed: ${error.message}. Export a backup.`); }
+        else setSaveState("saved");
+      } catch { setSaveState("error"); setNotice("Cloud save unavailable. Export a backup and check your connection."); }
     }, 900);
     return () => window.clearTimeout(save);
   }, [workspace, ownerId]);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [workspace.activeId, active?.messages.length, pending]);
   useEffect(() => { if (active && MODES.includes(active.mode)) setMode(active.mode); }, [workspace.activeId]);
-  function changeChat(id: string) { if (pending || (workspaceDirty && !window.confirm("Discard unsaved project file changes?"))) return; setView("chat"); setWorkspace((s) => ({ ...s, activeId: id })); setDraft(""); setFiles([]); setNotice(""); setPanel("none"); }
+  function changeChat(id: string) { if (pending || (workspaceDirty && !window.confirm("Discard unsaved project file changes?"))) return; setView("chat"); setWorkspace((s) => ({ ...s, activeId: id })); setDraft((() => {try {return localStorage.getItem(`mascodex-draft:${ownerId}:${id}`) || "";} catch {return "";}})()); setFiles([]); setNotice(""); setPanel("none"); setMobileNav(false); }
   function addChat(projectId = active?.projectId || "general", chatMode = mode) {
     if (pending || (workspaceDirty && !window.confirm("Discard unsaved project file changes?"))) return; setView("chat"); const c = newConversation(projectId, chatMode);
     setWorkspace((s) => ({ ...s, conversations: [c, ...s.conversations], activeId: c.id })); setDraft(""); setFiles([]); setMode(chatMode); setPanel("none"); setTab("chats");
@@ -132,7 +142,7 @@ export default function App({cloudState,ownerId,onSignOut}:{cloudState:unknown;o
     const name = window.prompt("New project name (e.g. DigiWeigh MyFill)")?.trim(); if (!name) return;
     const id = uid(); const p: Project = { id, name: name.slice(0, 90), description: "", updatedAt: Date.now() };
     const c = newConversation(id);
-    setWorkspace((s) => ({ ...s, projects: [...s.projects, p], conversations: [c, ...s.conversations], activeId: c.id })); setTab("projects"); setPanel("project"); setView("workspace");
+    setWorkspace((s) => ({ ...s, projects: [...s.projects, p], conversations: [c, ...s.conversations], activeId: c.id })); setDraft(""); setFiles([]); setTab("projects"); setPanel("project"); setView("workspace");
   }
   function removeProject(id: string) {
     if (id === "general" || pending || !window.confirm("Delete this project? Its conversations will move to General workspace.")) return;
@@ -198,31 +208,31 @@ export default function App({cloudState,ownerId,onSignOut}:{cloudState:unknown;o
   }
   const projectChats = filteredChats.filter((c) => tab === "chats" || c.projectId === project.id);
   return <div className="app-shell">
-    <aside className="sidebar">
-      <div className="brand"><div className="brand-mark">M</div><div><strong>MasCodeX</strong><span>AI STUDIO · CLOUD</span></div></div><button type="button" onClick={onSignOut} className="cloud-logout">Sign out</button>
+    <aside className={`sidebar ${mobileNav ? "mobile-open" : ""}`}>
+      <div className="brand"><div className="brand-mark">M</div><div><strong>MasCodeX</strong><span>AI STUDIO · CLOUD</span></div><button type="button" className="mobile-nav-toggle" aria-expanded={mobileNav} aria-label="Toggle conversations" onClick={() => setMobileNav(v => !v)}>{mobileNav ? "Close ✕" : "Chats ☰"}</button></div><button type="button" onClick={onSignOut} className="cloud-logout">Sign out</button>
       <button className="primary-new" type="button" disabled={pending} onClick={() => addChat()}>＋ &nbsp;New conversation</button>
       <div className="side-tabs"><button className={tab === "chats" ? "selected" : ""} onClick={() => setTab("chats")}>Chats</button><button className={tab === "projects" ? "selected" : ""} onClick={() => setTab("projects")}>Projects</button></div>
       {tab === "projects" && <div className="projects-list"><button className="small-add" onClick={createProject}>＋ Create project</button>{workspace.projects.map((p) => <button className={`project-button ${project?.id === p.id ? "active" : ""}`} key={p.id} onClick={() => { const chat = workspace.conversations.filter((c) => c.projectId === p.id).sort((a, b) => b.updatedAt - a.updatedAt)[0]; if (chat) changeChat(chat.id); else addChat(p.id); }}><span>▣</span>{p.name}</button>)}</div>}
       <div className="side-heading"><span>{tab === "projects" ? `${project.name} · chats` : "Recent conversations"}</span><span>{projectChats.length}</span></div>
       <input className="chat-search" placeholder="Search conversations…" value={search} onChange={(e) => setSearch(e.target.value)} />
       <div className="conversation-list">{projectChats.map((c) => <div key={c.id} className={`conversation-item ${c.id === workspace.activeId ? "active" : ""}`}><button className="conversation-select" onClick={() => changeChat(c.id)} title={c.title}>▤ &nbsp;{c.title}</button><button className="mini-icon" aria-label="Rename chat" title="Rename" onClick={() => renameChat(c.id)}>✎</button><button className="mini-icon danger" aria-label="Delete chat" title="Delete" onClick={() => deleteChat(c.id)}>×</button></div>)}</div>
-      <div className="side-bottom"><button onClick={() => setPanel(panel === "settings" ? "none" : "settings")}>⚙ &nbsp;Preferences & memory</button><button onClick={exportBackup}>↓ &nbsp;Backup all chats</button><div className="version">MasCodeX Studio v3 · local project edition</div></div>
+      <div className="side-bottom"><button onClick={() => setPanel(panel === "settings" ? "none" : "settings")}>⚙ &nbsp;Preferences & memory</button><button onClick={exportBackup}>↓ &nbsp;Backup all chats</button><div className="version">MasCodeX Studio v9 · Cloud Edition</div></div>
     </aside>
     <main className="main-pane">
-      <header className="topbar"><div className="heading"><div className="eyebrow">YOUR PERSONAL AI WORKSPACE</div><h1>{project?.name || "MasCodeX Studio"}</h1></div><div className="header-actions"><button className={view === "workspace" ? "active-header-btn" : ""} onClick={() => {if (view === "workspace" && workspaceDirty && !window.confirm("Discard unsaved project file changes?")) return; setView(view === "workspace" ? "chat" : "workspace"); setPanel("none");}}>⌘ {view === "workspace" ? "Back to chat" : "Project files"}</button><button onClick={() => setPanel(panel === "project" ? "none" : "project")}>▣ Project notes</button><button onClick={exportChat} disabled={!active?.messages.length}>↓ Export chat</button><span className="local-pill">● Local</span></div></header>
+      <header className="topbar"><div className="heading"><div className="eyebrow">YOUR PERSONAL AI WORKSPACE</div><h1>{project?.name || "MasCodeX Studio"}</h1></div><div className="header-actions"><button className={view === "workspace" ? "active-header-btn" : ""} onClick={() => {if (view === "workspace" && workspaceDirty && !window.confirm("Discard unsaved project file changes?")) return; setView(view === "workspace" ? "chat" : "workspace"); setPanel("none");}}>⌘ {view === "workspace" ? "Back to chat" : "Project files"}</button><button onClick={() => setPanel(panel === "project" ? "none" : "project")}>▣ Project notes</button><button onClick={exportChat} disabled={!active?.messages.length}>↓ Export chat</button><span className={`local-pill save-${saveState}`} role="status">● {saveState === "saved" ? "Cloud saved" : saveState === "saving" ? "Saving…" : "Sync issue"}</span></div></header>
       {panel !== "none" && <section className="settings-panel"><div className="settings-header"><div><h2>{panel === "settings" ? "Preferences & long-term notes" : "Project workspace"}</h2><p>{panel === "settings" ? "Saved locally and included as context with future requests." : "Give the assistant background about the selected project."}</p></div><button className="close-panel" onClick={() => setPanel("none")}>✕</button></div>
         {panel === "settings" ? <><textarea className="notes-editor" value={workspace.profile} maxLength={6000} onChange={(e) => saveProfile(e.target.value)} placeholder="Example: I am studying software engineering; prefer complete corrected source files, clear step-by-step explanations, and a South African business context. Add only what you want the AI to use."/><div className="settings-row"><span>{workspace.profile.length}/6000 characters · saved to your cloud account</span><label className="import-label">↑ Restore backup<input type="file" accept=".json" hidden onChange={importBackup}/></label></div></> : <><div className="project-name">Selected project: <strong>{project.name}</strong>{project.id !== "general" && <button onClick={() => removeProject(project.id)}>Delete project</button>}</div><textarea className="notes-editor" value={project.description} maxLength={6000} onChange={(e) => updateProject(e.target.value)} placeholder="Project goals, architecture, hardware, known bugs, progress, constraints and next steps…"/><div className="settings-row"><span>Project notes are sent to the AI only when working in this project.</span><button onClick={() => addChat(project.id)}>＋ New chat in project</button></div></>}
       </section>}
       {view === "chat" && <div className="toolbar"><label>Assistant mode<select value={mode} disabled={pending} onChange={(e) => setMode(e.target.value)}>{MODES.map((m) => <option key={m}>{m}</option>)}</select></label><label>Language<select value={language} disabled={pending} onChange={(e) => setLanguage(e.target.value)}>{LANGUAGES.map((x) => <option key={x}>{x}</option>)}</select></label><label className="web-toggle"><input type="checkbox" checked={useWeb} disabled={pending} onChange={(e) => setUseWeb(e.target.checked)} />Live web research <span title="Optional paid OpenAI web-search tool. Off by default.">ⓘ</span></label></div>}
-      {view === "workspace" ? <WorkspacePanel key={project.id} projectId={project.id} projectName={project.name} projectNotes={project.description} personalNotes={workspace.profile} onDirtyChange={setWorkspaceDirty}/> : <><section className="chat-scroll" aria-label="Conversation">
-        {!active?.messages.length ? <div className="welcome"><div className="hero-mark">✦</div><span className="eyebrow">BUILT FOR YOUR PROJECTS, WORK & LEARNING</span><h2>What would you like to create?</h2><p>Code, troubleshoot, study, research, write documents, analyse data and plan ambitious projects — all in one workspace.</p><div className="starter-grid">{STARTERS.map((s) => <button className="starter-card" key={s.title} onClick={() => starter(s.mode, s.prompt)}><span className="starter-icon">{s.icon}</span><strong>{s.title}</strong><small>{s.mode}</small></button>)}</div></div> : <div className="thread">{active.messages.map((m) => <article key={m.id} className={`message ${m.role}`}><div className="message-label"><span className="avatar">{m.role === "user" ? "Y" : "M"}</span>{m.role === "user" ? "You" : "MasCodeX"}</div><MemoMarkdownText content={m.content}/></article>)}{pending && <article className="message assistant"><div className="message-label"><span className="avatar">M</span>MasCodeX</div><p className="thinking">Thinking and preparing your answer…</p></article>}</div>}
+      {view === "workspace" ? <Suspense fallback={<div className="workspace-loading">Opening project editor…</div>}><WorkspacePanel key={project.id} projectId={project.id} projectName={project.name} projectNotes={project.description} personalNotes={workspace.profile} onDirtyChange={setWorkspaceDirty}/></Suspense> : <><section className="chat-scroll" aria-label="Conversation">
+        {!active?.messages.length ? <div className="welcome"><div className="hero-mark">✦</div><span className="eyebrow">BUILT FOR YOUR PROJECTS, WORK & LEARNING</span><h2>What would you like to create?</h2><p>Code, troubleshoot, study, research, write documents, analyse data and plan ambitious projects — all in one workspace.</p><div className="starter-grid">{STARTERS.map((s) => <button className="starter-card" key={s.title} onClick={() => starter(s.mode, s.prompt)}><span className="starter-icon">{s.icon}</span><strong>{s.title}</strong><small>{s.mode}</small></button>)}</div></div> : <ChatThread messages={active.messages} pending={pending}/>}
         <div ref={bottomRef}/>
       </section>
       <div className="composer"><div className="composer-inner">
         {notice && <div className="notice" role="alert">{notice}<button onClick={() => setNotice("")}>✕</button></div>}
         {files.length > 0 && <div className="attachments">{files.map((f) => <div className="attachment" key={f.name}><span>▤ {f.name} <small>{f.content.length} chars</small></span><button aria-label={`Remove ${f.name}`} disabled={pending} onClick={() => setFiles((prev) => prev.filter((x) => x.name !== f.name))}>×</button></div>)}</div>}
         <div className="input-wrap"><textarea value={draft} disabled={pending} rows={3} placeholder="Ask MasCodeX anything… Paste code or attach files. Shift+Enter for a new line." onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} /><div className="input-actions"><input type="file" hidden ref={fileRef} multiple accept={EXTENSIONS.join(",")} disabled={pending} onChange={onFiles}/><button type="button" className="attach-btn" title="Attach text / source / CSV files" disabled={pending} onClick={() => fileRef.current?.click()}>＋ Attach files</button><span className={`char-count ${tooLong ? "over" : ""}`}>{combined.length.toLocaleString()}/{MAX_MESSAGE.toLocaleString()}</span><button className="send-btn" type="button" disabled={pending || tooLong || (!draft.trim() && !files.length)} onClick={() => void send()}>{pending ? "Working…" : "Send ↗"}</button></div></div>
-        <div className="composer-note">AI responses may contain mistakes. Review generated code and calculations. Web research uses additional API credits when enabled.</div>
+        <div className="composer-note">Drafts saved on this device · AI may make mistakes; review generated code · Web search uses API credits.</div>
       </div></div></>}
     </main>
   </div>;

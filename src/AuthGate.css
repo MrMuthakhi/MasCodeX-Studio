@@ -5,3 +5,12 @@
 .auth-card label{display:grid;gap:8px;font-size:14px}.auth-card input{background:#0b1225;border:1px solid #364461;color:white;border-radius:10px;padding:13px;font:inherit}
 .auth-card button{background:#4778ff;color:white;border:0;border-radius:10px;padding:13px;cursor:pointer;font:inherit;font-weight:600}.auth-card button:disabled{opacity:.5}
 .auth-error{background:#4b2730;color:#ffe0e0;border-radius:10px;padding:12px}
+
+.auth-screen{background:radial-gradient(ellipse at 50% 25%,#1d2b4b 0%,#0b1020 62%)}
+.auth-card{border-color:#354869;background:linear-gradient(155deg,#1a2740,#111b2d);box-shadow:0 30px 80px #0006}
+.auth-card h1{letter-spacing:-.8px;font-size:25px}.auth-logo{background:linear-gradient(135deg,#547eff,#825de6);box-shadow:0 10px 28px #5565f455}
+.auth-kicker{font-size:10px;letter-spacing:1.8px;font-weight:700;color:#8ca4d5}
+.auth-card input:focus{border-color:#8aa6ff;outline:2px solid #5b76df38}.auth-card button{background:linear-gradient(110deg,#567df8,#7759e5)}
+.auth-card .auth-secondary{background:#27344e;border:1px solid #435374}
+.auth-loading{text-align:center;place-items:center;max-width:380px}.auth-loader{width:36px;height:36px;border:3px solid #364563;border-top-color:#849bff;border-radius:50%;animation:mascodex-spin .75s linear infinite}
+@keyframes mascodex-spin{to{transform:rotate(360deg)}}

@@ -3,3 +3,36 @@
 .header-actions .active-header-btn{background:#3659b5;color:white;border-color:#627dcd}
 
 .cloud-logout{margin:4px 10px 12px;background:transparent;color:#b9c9e8;border:1px solid #405173;border-radius:8px;padding:7px;cursor:pointer}.cloud-logout:hover{color:white;border-color:#7396ff}
+
+/* MasCodeX v9 refinement — soft depth, clearer hierarchy, improved interactions */
+.app-shell{background:radial-gradient(ellipse at 65% -30%,rgba(59,86,156,.13),transparent 55%),#0a0e19}
+.sidebar{background:linear-gradient(170deg,#10192b,#0d1422 85%);border-right-color:#243247;box-shadow:8px 0 35px #05091130}
+.brand{padding:8px 8px 15px}.brand-mark{border-radius:13px;box-shadow:0 7px 25px #4a64df3b;letter-spacing:-2px}
+.brand strong{font-weight:800}.primary-new{background:linear-gradient(110deg,#5578f5,#7859e7);box-shadow:0 6px 20px #4d5deb35;transition:transform .16s,box-shadow .16s}.primary-new:hover{transform:translateY(-1px);box-shadow:0 10px 25px #4d5deb50}
+.conversation-item{transition:background .15s}.conversation-item.active{background:linear-gradient(90deg,#2b4168,#202d48);box-shadow:inset 3px 0 #7895ff}
+.topbar{background:#101829bd;backdrop-filter:blur(14px)}.heading h1{font-weight:760;letter-spacing:-.65px}
+.toolbar{background:#0f1726}.toolbar select,.chat-search,.input-wrap{transition:border-color .17s,box-shadow .17s}.chat-search:focus,.toolbar select:focus{border-color:#7b94ee}
+.chat-scroll{background:radial-gradient(ellipse at top,rgba(38,55,95,.14),transparent 62%)}
+.welcome{margin-top:7vh}.hero-mark{background:linear-gradient(135deg,#527ff3,#885ae4);box-shadow:0 16px 50px #354fbb39}.welcome h2{font-weight:780;font-size:clamp(25px,3vw,37px)}
+.starter-card{border-color:#2d3b53;background:linear-gradient(155deg,#18243a,#131c2d);border-radius:15px;transition:transform .17s,border-color .17s,box-shadow .17s}.starter-card:hover{box-shadow:0 10px 32px #05081470;transform:translateY(-3px)}
+.message{border-color:#2a3851;background:#141e30e6;border-radius:16px;box-shadow:0 4px 15px #06091223}.message.user{background:linear-gradient(125deg,#1e3050,#1a2841)}
+.message-label{letter-spacing:.15px}.avatar{border-radius:9px}.code-container{box-shadow:0 7px 30px #05071255}
+.composer{background:linear-gradient(180deg,#10192a,#0e1624);border-top-color:#2e3c54}.input-wrap{border-radius:15px;background:#19273c;box-shadow:0 8px 25px #070a1435}.input-wrap:focus-within{border-color:#7898ff;box-shadow:0 0 0 3px #6b8aff18,0 8px 28px #06091452}.send-btn{background:linear-gradient(115deg,#5784ff,#785de6);box-shadow:0 4px 12px #4e69e23b}.send-btn:hover{filter:brightness(1.1)}
+.local-pill.save-saving{color:#b4c6eb;border-color:#3a4c70;background:#1b2b45}.local-pill.save-error{color:#ffb6ad;border-color:#6f383a;background:#43262c}
+.code-loading{background:#101725;color:#d8e1f2;padding:16px;overflow:auto;border-radius:10px}.workspace-loading{display:grid;place-items:center;min-height:250px;color:#acbddd}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+.mobile-nav-toggle{display:none}
+@media(max-width:730px){
+  .sidebar{max-height:none;flex:0 0 auto}.sidebar:not(.mobile-open){padding-bottom:8px}
+  .mobile-nav-toggle{display:block;margin-left:auto;background:#253550;border:1px solid #435779;color:#e1eafa;border-radius:9px;padding:7px 10px;font-size:12px}
+  .sidebar.mobile-open{max-height:min(66dvh,470px)}
+  .sidebar.mobile-open .side-tabs{display:flex}
+  .sidebar.mobile-open .side-heading{display:flex}
+  .sidebar.mobile-open .chat-search{display:block}
+  .sidebar.mobile-open .conversation-list{display:flex;max-height:170px}
+  .sidebar.mobile-open .projects-list{display:flex;max-height:110px}
+  .sidebar.mobile-open .side-bottom{display:flex}
+  .sidebar:not(.mobile-open) .side-bottom{display:none}
+  .header-actions button{white-space:nowrap}
+}
